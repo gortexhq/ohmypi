@@ -1,0 +1,24 @@
+{
+  "name": "ohmypi-gortex",
+  "owner": {
+    "name": "gortexhq"
+  },
+  "metadata": {
+    "description": "Gortex OMP-native plugin: read-only graph subagents, live status bar, and lifecycle hook bridge."
+  },
+  "plugins": [
+    {
+      "name": "ohmypi-gortex",
+      "description": "Bridges OMP lifecycle events to `gortex hook --agent=oh-my-pi`, and bundles read-only Gortex subagents (`gortex-search`, `gortex-impact`).",
+      "version": "0.1.0",
+      "source": "./",
+      "category": "productivity",
+      "license": "Apache-2.0",
+      "tags": ["gortex", "mcp", "knowledge-graph", "code-intelligence"],
+      "agents": [
+        "./agents/gortex-search.md",
+        "./agents/gortex-impact.md"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+# ohmypi-gortex
+
+An **OMP-native** plugin for [Oh My Pi (OMP)](https://github.com/can1357/oh-my-pi) that integrates [Gortex](https://github.com/zzet/gortex) across OMP's full plugin surface:
+
+- **Read-only graph subagents (`agents/gortex-search.md`, `agents/gortex-impact.md`)**: scoped strictly to OMP's `mcp__gortex_*` tools for fresh-context code navigation and change-impact analysis.
+- **Declarative OMP settings (`omp.settings`)**: configure `hook_mode`, `enforce`, and `bin` natively via `omp plugin config` / `.omp/plugin-overrides.json`, layered with `gortex.json` sidecars and environment variables.
+- **Session briefing**: fetches Gortex's repository orientation once per session (re-injected after compaction and reset on `session_switch` / `session_clear`) as a hidden session message so prompt prefix caching stays intact.
+- **Pre-expansion prompt symbol hints**: fires the prompt hook early on OMP's `input` event (before slash/skill expansion) and waits briefly on turn 1 for Gortex MCP tools to finish connecting.
+- **Read discipline & subagent awareness**: forwards `tool_call` events to `gortex hook --agent=oh-my-pi` (block or OMP's native `additionalContext`). Respects `ctx.agent.kind === "sub"` so subagents keep read discipline without polluting main-session UI.
+- **Stop verification**: uses OMP's native `session_stop` event with `AbortSignal` support.
+- **Live TUI status bar** shows posture, active Gortex MCP tool count, and daemon readiness. The extension samples OMP's active tools and runs a lightweight readiness probe while Gortex tools are active.
+- **Read-only status command**: `/gortex` displays the resolved binary, posture, sidecar paths, and loaded Gortex MCP tool count.
+
+## Install
+
+The hook plugin requires Gortex 0.64.13 or later. Gortex 0.64.12 supports OMP’s native MCP connection only.
+
+Configure OMP's MCP server via Gortex (`gortex install` for user-global `<agentDir>/mcp.json`, or `gortex init` for project `.omp/mcp.json`), then install the hook plugin:
+
+```bash
+omp plugin install github:gortexhq/ohmypi
+```
+
+Or link locally during development:
+
+```bash
+bun install
+omp plugin link .
+```
+
+## Configure
+
+Zero configuration required. Every value resolves at runtime on `session_start`, first hit wins:
+
+`environment` → `<session cwd>/.omp/plugin-overrides.json` → `<session cwd>/.omp/gortex.json` → `<pluginsDir>/omp-plugins.lock.json` → `<agentDir>/gortex.json` → defaults
+
+| Setting / sidecar key | Environment | Default | Meaning |
+|---|---|---|---|
+| `bin` | `GORTEX_BIN` | `gortex` on `PATH` | The `gortex` binary. Global layers only — neither `.omp/plugin-overrides.json` nor `.omp/gortex.json` can set `bin`. `~` expands; relative paths resolve against the file's directory (or session `cwd` for `GORTEX_BIN`). |
+| `hook_mode` | `GORTEX_HOOK_MODE` | `deny` | Posture: `deny`, `enrich`, `consult-unlock`, `nudge` (`adaptive-nudge` alias). |
+| `enforce` | `GORTEX_ENFORCE` | `true` | `false` keeps the session briefing and disables `tool_call` / `session_stop` enforcement. |
+
+Agent directory resolution matches OMP 19+ and Gortex's Go adapter:
+1. Named non-default `$OMP_PROFILE` / `$PI_PROFILE` → `~/<$PI_CONFIG_DIR || ".omp">/profiles/<profile>/agent` (takes precedence over `$PI_CODING_AGENT_DIR`)
+2. Default profile with `$PI_CODING_AGENT_DIR` (with `~` expansion)
+3. Default profile fallback → `~/<$PI_CONFIG_DIR || ".omp">/agent`
+
+Plugins directory resolution honors `$XDG_DATA_HOME/omp` on Linux/macOS when present (created by `omp config init-xdg`), otherwise `<profileRoot>/plugins`.
+
+## Development
+
+```bash
+bun install
+bun run check   # typecheck + unit tests
+```
+
+## License
+
+Apache License 2.0, the same license as [gortex](https://github.com/zzet/gortex).

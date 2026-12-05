@@ -1,0 +1,84 @@
+{
+  "name": "ohmypi-gortex",
+  "version": "0.1.0",
+  "description": "Gortex for Oh My Pi (OMP): OMP-native plugin with read-only graph subagents, live status bar, and lifecycle hook bridge.",
+  "homepage": "https://github.com/gortexhq/ohmypi#readme",
+  "bugs": {
+    "url": "https://github.com/gortexhq/ohmypi/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gortexhq/ohmypi.git"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "files": [
+    "src/",
+    "docs/",
+    "agents/",
+    ".omp-plugin/",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "oh-my-pi",
+    "omp-plugin",
+    "omp-extension",
+    "gortex",
+    "mcp",
+    "code-graph",
+    "code-intelligence",
+    "knowledge-graph",
+    "ai-agents"
+  ],
+  "omp": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "settings": {
+      "hook_mode": {
+        "type": "enum",
+        "values": [
+          "deny",
+          "enrich",
+          "consult-unlock",
+          "nudge"
+        ],
+        "default": "deny",
+        "description": "Gortex read-discipline posture (deny, enrich, consult-unlock, or nudge).",
+        "env": "GORTEX_HOOK_MODE"
+      },
+      "enforce": {
+        "type": "boolean",
+        "default": true,
+        "description": "Enforce Gortex read discipline on tool_call and session_stop.",
+        "env": "GORTEX_ENFORCE"
+      },
+      "bin": {
+        "type": "string",
+        "default": "gortex",
+        "description": "Path to the gortex binary (global setting only; project overrides cannot set bin).",
+        "env": "GORTEX_BIN"
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "check": "bun run typecheck && bun test"
+  },
+  "devDependencies": {
+    "@oh-my-pi/pi-coding-agent": "19.4.1",
+    "@types/bun": "1.3.14",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@oh-my-pi/pi-coding-agent": ">=19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@oh-my-pi/pi-coding-agent": {
+      "optional": true
+    }
+  }
+}
