@@ -10,6 +10,7 @@ An **OMP-native** plugin for [Oh My Pi (OMP)](https://github.com/can1357/oh-my-p
 - **Stop verification**: uses OMP's native `session_stop` event with `AbortSignal` support.
 - **Live TUI status bar** shows posture, active Gortex MCP tool count, and daemon readiness. The extension samples OMP's active tools and runs a lightweight readiness probe while Gortex tools are active.
 - **Read-only status command**: `/gortex` displays the resolved binary, posture, sidecar paths, and loaded Gortex MCP tool count.
+- **Selective commits**: on stock omp 19.5.0, a native local `gortex mcp` server advertising `commit_evidence: "v1"` lets drafts select the calling agent's verified batch edits, including in linked worktrees. A formatter rewrite remains subject to omp's normal Review rules. No opt-in is sent to older servers. Missing or changed postimages are not selected.
 
 ## Install
 
