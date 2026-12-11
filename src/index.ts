@@ -9,7 +9,7 @@
 // - Live TUI status updated from the active MCP tool list and a cheap daemon probe
 //
 // All policy decisions stay in Go (`gortex hook --agent=oh-my-pi`). This
-// package is strictly read-only on disk.
+// package never writes source files. Verified batch writes go to omp's change journal.
 
 import type {
   BeforeAgentStartEventResult,
@@ -24,6 +24,7 @@ import type {
   ToolInfo,
 } from "@oh-my-pi/pi-coding-agent";
 
+import { BatchAttribution } from "./commit-evidence.ts";
 import { resolveAgentDir, resolveConfig, resolveSidecarPaths } from "./config.ts";
 import type { GortexConfig, ResolveConfigOptions } from "./config.ts";
 import {
@@ -260,11 +261,11 @@ export async function waitForGortexTools(pi: ExtensionAPI, ms: number, pollMs = 
 function resolveGortexTool(
   pi: ExtensionAPI,
   toolName: string,
-): { isGortex: true; bareName: string } | { isGortex: false } {
+): { isGortex: true; bareName: string; tool?: ToolInfo } | { isGortex: false } {
   const match = listAllTools(pi).find((tool) => tool.name === toolName);
   if (match) {
     if (!isGortexToolInfo(match)) return { isGortex: false };
-    return { isGortex: true, bareName: match.mcpToolName || bareToolName(toolName) };
+    return { isGortex: true, bareName: match.mcpToolName || bareToolName(toolName), tool: match };
   }
   if (isGortexToolName(toolName)) {
     return { isGortex: true, bareName: bareToolName(toolName) };
@@ -303,6 +304,7 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
     options.config ?? resolveConfig({ ...options.resolve, cwd: cwd ?? options.resolve?.cwd });
   let config = configFor();
   const deps = options.deps ?? nodeProcessDeps;
+  const attribution = new BatchAttribution();
   const readyWaitMs = options.readyWaitMs ?? READY_WAIT_MS;
   const toolsReadyWaitMs = options.toolsReadyWaitMs ?? TOOLS_READY_WAIT_MS;
   const toolsPollMs = options.toolsPollMs ?? 100;
@@ -407,6 +409,7 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
   });
 
   const resetForNewSession = (ctx: ExtensionContext | undefined): void => {
+    attribution.clear();
     stopStatusPolling();
     config = configFor(ctx?.cwd);
     binaryFound = checkBinary(config.bin);
@@ -591,33 +594,36 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
       }
     }
 
-    if (!binaryFound || !config.enforce || !gortexToolsReady(pi)) return;
+    if (!binaryFound || !gortexToolsReady(pi)) return;
 
     const ompInput =
       event?.input && typeof event.input === "object" && !Array.isArray(event.input)
         ? (event.input as Record<string, unknown>)
         : {};
 
-    const norm = gortexTool.isGortex
-      ? { tool_name: gortexTool.bareName, tool_input: ompInput }
-      : normalizeToolCall(ompName, ompInput);
-
-    const decision = await callHook(config.hookArgv, deps, {
-      event: "tool_call",
-      tool_name: norm.tool_name,
-      tool_input: norm.tool_input,
-      cwd: ctx?.cwd ?? process.cwd(),
-      session_id: sessionIdOf(ctx),
-      is_gortex_tool: gortexTool.isGortex,
-    });
-
-    if (decision.block) {
-      return { block: true, reason: decision.reason ?? "[Gortex] blocked: prefer graph tools." };
+    let additionalContext: string | undefined;
+    if (config.enforce) {
+      const norm = gortexTool.isGortex
+        ? { tool_name: gortexTool.bareName, tool_input: ompInput }
+        : normalizeToolCall(ompName, ompInput);
+      const decision = await callHook(config.hookArgv, deps, {
+        event: "tool_call",
+        tool_name: norm.tool_name,
+        tool_input: norm.tool_input,
+        cwd: ctx?.cwd ?? process.cwd(),
+        session_id: sessionIdOf(ctx),
+        is_gortex_tool: gortexTool.isGortex,
+      });
+      if (decision.block) return { block: true, reason: decision.reason ?? "[Gortex] blocked: prefer graph tools." };
+      additionalContext = decision.additional_context;
     }
-    if (decision.additional_context) {
-      return { additionalContext: decision.additional_context };
-    }
+    const change = gortexTool.isGortex
+      ? await attribution.request(event.toolCallId, gortexTool.tool, ompInput, ctx, config.bin)
+      : undefined;
+    return additionalContext ? { ...change, additionalContext } : change;
   });
+
+  pi.on("tool_result", (event, ctx) => attribution.result(event, ctx));
 
   pi.on("session_stop", async (event: SessionStopEvent, ctx: ExtensionContext): Promise<SessionStopEventResult | void> => {
     if (isSubagent(ctx) || !binaryFound || !config.enforce || !gortexToolsReady(pi)) return;
@@ -641,6 +647,7 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
+    attribution.clear();
     stopStatusPolling();
     briefing = "";
     briefingCompacted = false;

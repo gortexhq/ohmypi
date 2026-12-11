@@ -7,7 +7,7 @@ How `ohmypi-gortex` is built and why each piece is shaped the way it is.
 Gortex speaks MCP and owns a shared hook protocol (`gortex hook --agent=oh-my-pi`). Oh My Pi (OMP) supports native MCP through `.omp/mcp.json` and `~/.omp/agent/mcp.json`, so responsibilities split cleanly:
 
 1. **Tool channel (OMP native MCP):** `gortex init` and `gortex install` register `mcpServers.gortex` in `.omp/mcp.json` / `<agentDir>/mcp.json` (`0600`). OMP spawns `gortex mcp`, discovers tools (tagged with `ToolInfo.mcpServerName === "gortex"` and `ToolInfo.mcpToolName`), and manages process lifecycle.
-2. **Hook, subagents & UX channel (`ohmypi-gortex`):** This plugin is strictly read-only on disk and bundles everything MCP alone cannot:
+2. **Hook, subagents & UX channel (`ohmypi-gortex`):** This plugin does not write repository sources or settings. For an original batch commit it checks the disk digest, reverses the reported byte replacements in memory using the tool input, and checks the original digest. Only verified intervals enter omp's existing change journal under the calling agent. No file contents travel in the evidence. It also provides:
    - Read-only graph subagents (`agents/gortex-search.md`, `agents/gortex-impact.md`), auto-discovered by OMP's `omp-plugins` provider and declared in `.omp-plugin/marketplace.json`.
    - Declarative settings (`omp.settings` in `package.json`) configurable via `omp plugin config` and `.omp/plugin-overrides.json`.
    - Session orientation briefings (re-injected after compaction and `/clear`, and reset on `session_switch` / `session_clear`) as a hidden session message so prompt prefix caching stays intact and non-Gortex repos stay untouched.
