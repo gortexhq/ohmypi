@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext, ToolInfo } from "@oh-my-pi/pi-coding-agent";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import gortexExtension from "../src/index.ts";
 import type { BridgeEnvelope, GortexConfig, ProcessDeps } from "../src/index.ts";
 
 interface HarnessOptions {
   tools?: Partial<ToolInfo>[];
   activeTools?: string[];
+  toolCommands?: boolean;
   statusPollMs?: number;
   config?: GortexConfig;
   sessionId?: string;
@@ -37,6 +39,7 @@ function createHarness(opts: HarnessOptions = {}) {
   };
 
   const api = {
+    pi: { settings: Settings.isolated({ "tools.commands": opts.toolCommands ?? true }) },
     setLabel() {},
     getAllTools: () => tools,
     getActiveTools: () => opts.activeTools ?? tools.map((tool) => tool.name),
@@ -647,6 +650,42 @@ describe("gortexExtension lifecycle (Pi-aligned)", () => {
     expect(h.notices.some((n) => n.message.includes("Hook posture: enrich"))).toBe(true);
   });
 
+  test("resolves daemon examples against active Gortex names each time the briefing is delivered", async () => {
+    const h = createHarness({
+      tools: [
+        { name: "mcp__gortex_shadow_explore", mcpServerName: "gortex-shadow", mcpToolName: "explore" },
+        { name: "old_explore", mcpServerName: "gortex", mcpToolName: "explore" },
+        { name: "mcp__gortex_explore", mcpServerName: "gortex", mcpToolName: "explore" },
+        { name: "mcp__gortex_read" },
+      ],
+      activeTools: ["mcp__gortex_shadow_explore", "mcp__gortex_explore", "mcp__gortex_read", "graph_probe"],
+      onHook(env) {
+        if (env.event === "session_start") {
+          return {
+            orientation: 'Call `mcp__gortex__explore` (never a bare `explore`), then `read(operation:"file", target:{file:"read.ts"})`.',
+          };
+        }
+        if (env.event === "tool_call") return { additional_context: 'Try `mcp__gortex__explore(operation:"task")`.' };
+        return {};
+      },
+    });
+
+    await h.handlers.get("session_start")![0]({}, h.ctx);
+    const turn = await h.handlers.get("before_agent_start")![0]({}, h.ctx);
+    expect(turn.message.content).toBe(
+      'Call `mcp__gortex_explore` (never a bare `explore`), then `mcp__gortex_read(operation:"file", target:{file:"read.ts"})`.',
+    );
+
+    h.setTools([{ name: "graph_probe", mcpServerName: "gortex", mcpToolName: "explore" }]);
+    await h.handlers.get("session_compact")![0]({}, h.ctx);
+    const compacted = await h.handlers.get("before_agent_start")![0]({}, h.ctx);
+    expect(compacted.message.content).toBe(
+      'Call `graph_probe` (never a bare `explore`), then `read(operation:"file", target:{file:"read.ts"})`.',
+    );
+    const advice = await h.handlers.get("tool_call")![0]({ toolName: "read", input: { path: "a.go" } }, h.ctx);
+    expect(advice.additionalContext).toBe('Try `graph_probe(operation:"task")`.');
+  });
+
   test("adds OMP shell-CLI flag guidance to briefing, hook denials, and bash unknown-flag errors when bash is active", async () => {
     const readToolWithSchema: Partial<ToolInfo> = {
       name: "mcp__gortex_read",
@@ -716,6 +755,7 @@ describe("gortexExtension lifecycle (Pi-aligned)", () => {
       h.ctx,
     );
     expect(blocked.block).toBe(true);
+    expect(blocked.reason).toContain('`mcp__gortex_read(operation:"editing_context", target:{file:"a.go"})`');
     expect(blocked.reason).toContain("OMP shell CLI: use dotted flags (e.g. `--target.file <value>`)");
 
     // Failing bash invocation of `mcp__gortex_read --target ...` returns exact flag recovery via additionalContext.
@@ -764,7 +804,10 @@ describe("gortexExtension lifecycle (Pi-aligned)", () => {
     expect(foreignErr).toBeUndefined();
   });
 
-  test("omits OMP shell-CLI guidance when bash is not active", async () => {
+  test.each([
+    { bash: false, commands: true },
+    { bash: true, commands: false },
+  ])("omits shell guidance for top-level tools (bash=$bash, commands=$commands)", async ({ bash, commands }) => {
     const readToolWithSchema: Partial<ToolInfo> = {
       name: "mcp__gortex_read",
       mcpServerName: "gortex",
@@ -778,7 +821,8 @@ describe("gortexExtension lifecycle (Pi-aligned)", () => {
     };
 
     const h = createHarness({
-      tools: [readToolWithSchema],
+      tools: bash ? [{ name: "bash" }, readToolWithSchema] : [readToolWithSchema],
+      toolCommands: commands,
       onHook(env) {
         if (env.event === "session_start") return { orientation: "Gortex daemon ready (v0.65.0)" };
         if (env.event === "tool_call") {
@@ -796,6 +840,13 @@ describe("gortexExtension lifecycle (Pi-aligned)", () => {
       { toolName: "read", toolCallId: "c1", input: { path: "a.go" } },
       h.ctx,
     );
-    expect(blocked).toEqual({ block: true, reason: 'Use `read(target:{file:"a.go"})`.' });
+    expect(blocked).toEqual({ block: true, reason: 'Use `mcp__gortex_read(target:{file:"a.go"})`.' });
+    if (bash) {
+      const result = await h.handlers.get("tool_result")![0](
+        { toolName: "bash", isError: true, content: "mcp__gortex_read: unknown flag `--target`" },
+        h.ctx,
+      );
+      expect(result).toBeUndefined();
+    }
   });
 });

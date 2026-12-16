@@ -48,6 +48,33 @@ Agent directory resolution matches OMP 19+ and Gortex's Go adapter:
 
 Plugins directory resolution honors `$XDG_DATA_HOME/omp` on Linux/macOS when present (created by `omp config init-xdg`), otherwise `<profileRoot>/plugins`.
 
+### Reduce tool discovery calls
+
+OMP connects to Gortex over MCP. By default, with `bash` enabled, OMP lists Gortex tools as commands in its embedded shell and asks the model to run `--help` before using a summary-only command. These aren't executables on your `PATH`.
+
+**Recommended for frequent Gortex use:** merge this into your project's `.omp/config.yml` and start a new session:
+
+```yaml
+tools:
+  commandDocs: builtins
+  commandInline: ["mcp__gortex_*"]
+```
+
+OMP includes help for built-ins and matching commands in the prompt, subject to its size limits. Other MCP servers keep on-demand help. `commandInline` has no effect in the default `catalog` mode. Commands still take flags or a full MCP argument object, for example:
+
+```sh
+mcp__gortex_explore --json '{"operation":"task","task":"Trace the login flow"}'
+```
+
+**For direct tool calls instead**, use this alternative in `.omp/config.yml`:
+
+```yaml
+tools:
+  commands: false
+```
+
+OMP sends **all enabled tools** as top-level tools, not just Gortex, so more schemas use prompt space. Neither option changes Gortex's MCP connection or hook enforcement. If an operation's exact fields are still unclear, request just that operation from `capabilities` with `domain`, `operation`, and `detail: "schema"`.
+
 ## Development
 
 ```bash

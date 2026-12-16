@@ -224,7 +224,7 @@ export function formatShellCliBriefing(tools: readonly ToolInfo[]): string {
   // a dotted container flag listed on the line above.
   const pureFreeForm = [...freeFormFlags].filter((flag) => !dottedFlags.has(flag)).sort(compareFreeFormFlag);
   const lines = [
-    `${BRIEFING_MARKER} When running Gortex MCP commands inside \`bash\`, pass \`--json '{...}'\` for the full MCP argument object, or use OMP's schema-derived flags:`,
+    `${BRIEFING_MARKER} \`name(...)\` shows MCP arguments, not shell syntax. For tools listed under MCP Tool Commands, use \`bash\` with \`--json '{...}'\` for the full argument object, or use OMP's schema-derived flags:`,
     `- Dotted flags only (parent \`--<field> '{...}'\` is rejected): ${dottedClauses.join("; ")}.`,
   ];
   if (pureFreeForm.length > 0) {
