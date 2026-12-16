@@ -646,4 +646,156 @@ describe("gortexExtension lifecycle (Pi-aligned)", () => {
     expect(h.notices.some((n) => n.message.includes("Project sidecar: /work/repo/.omp/gortex.json"))).toBe(true);
     expect(h.notices.some((n) => n.message.includes("Hook posture: enrich"))).toBe(true);
   });
+
+  test("adds OMP shell-CLI flag guidance to briefing, hook denials, and bash unknown-flag errors when bash is active", async () => {
+    const readToolWithSchema: Partial<ToolInfo> = {
+      name: "mcp__gortex_read",
+      mcpServerName: "gortex",
+      mcpToolName: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          operation: { type: "string", enum: ["editing_context", "file", "source"] },
+          target: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              file: { type: "string" },
+              symbol: { type: "string" },
+            },
+          },
+          options: {
+            type: "object",
+            additionalProperties: true,
+            properties: {
+              new_user_task: { type: "boolean" },
+            },
+          },
+          output: { type: "object", properties: {}, additionalProperties: true },
+        },
+      } as unknown as ToolInfo["parameters"],
+    };
+    const foreignShadow: Partial<ToolInfo> = {
+      name: "mcp__gortex_shadow_read",
+      mcpServerName: "gortex-shadow",
+      mcpToolName: "read",
+      parameters: readToolWithSchema.parameters,
+    };
+
+    const h = createHarness({
+      tools: [{ name: "bash" }, readToolWithSchema, foreignShadow],
+      onHook(env) {
+        if (env.event === "session_start") return { orientation: "Gortex daemon ready (v0.65.0)" };
+        if (env.event === "tool_call" && env.tool_name === "Read") {
+          return {
+            block: true,
+            reason: 'Use `read(operation:"editing_context", target:{file:"a.go"})` instead.',
+          };
+        }
+        return {};
+      },
+    });
+
+    await h.handlers.get("session_start")![0]({}, h.ctx);
+
+    // Session briefing includes schema-derived OMP shell-CLI guidance and keeps it after compaction.
+    const turn1 = await h.handlers.get("before_agent_start")![0]({ prompt: "" }, h.ctx);
+    expect(turn1.message.content).toContain("Gortex daemon ready (v0.65.0)");
+    expect(turn1.message.content).toContain("[Gortex OMP shell CLI]");
+    expect(turn1.message.content).toContain("`--target.file`");
+    expect(turn1.message.content).toContain("`--options.new-user-task`");
+    expect(turn1.message.content).toContain("`--output '{...}'`");
+
+    await h.handlers.get("session_compact")![0]({}, h.ctx);
+    const afterCompact = await h.handlers.get("before_agent_start")![0]({ prompt: "" }, h.ctx);
+    expect(afterCompact.message.content).toContain("[Gortex OMP shell CLI]");
+
+    // Go hook deny citing `target:{file:...}` gets a one-line OMP shell-CLI reminder.
+    const blocked = await h.handlers.get("tool_call")![0](
+      { toolName: "read", toolCallId: "c1", input: { path: "a.go" } },
+      h.ctx,
+    );
+    expect(blocked.block).toBe(true);
+    expect(blocked.reason).toContain("OMP shell CLI: use dotted flags (e.g. `--target.file <value>`)");
+
+    // Failing bash invocation of `mcp__gortex_read --target ...` returns exact flag recovery via additionalContext.
+    const bashErr = await h.handlers.get("tool_result")![0](
+      {
+        type: "tool_result",
+        toolCallId: "b1",
+        toolName: "bash",
+        input: { command: `mcp__gortex_read --operation editing_context --target '{"file":"a.go"}'` },
+        isError: true,
+        content: [{ type: "text", text: "mcp__gortex_read: unknown flag `--target`\nmcp__gortex_read: run `mcp__gortex_read --help`\n" }],
+        details: undefined,
+      },
+      h.ctx,
+    );
+    expect(bashErr?.additionalContext).toContain("`mcp__gortex_read` has no `--target` flag");
+    expect(bashErr?.additionalContext).toContain("`--target.file`");
+
+    // Non-error bash result and foreign MCP tool errors receive no hint.
+    const bashOk = await h.handlers.get("tool_result")![0](
+      {
+        type: "tool_result",
+        toolCallId: "b2",
+        toolName: "bash",
+        input: { command: "echo ok" },
+        isError: false,
+        content: [{ type: "text", text: "mcp__gortex_read: unknown flag `--target`\n" }],
+        details: undefined,
+      },
+      h.ctx,
+    );
+    expect(bashOk).toBeUndefined();
+
+    const foreignErr = await h.handlers.get("tool_result")![0](
+      {
+        type: "tool_result",
+        toolCallId: "b3",
+        toolName: "bash",
+        input: { command: "mcp__gortex_shadow_read --target '{}'" },
+        isError: true,
+        content: [{ type: "text", text: "mcp__gortex_shadow_read: unknown flag `--target`\n" }],
+        details: undefined,
+      },
+      h.ctx,
+    );
+    expect(foreignErr).toBeUndefined();
+  });
+
+  test("omits OMP shell-CLI guidance when bash is not active", async () => {
+    const readToolWithSchema: Partial<ToolInfo> = {
+      name: "mcp__gortex_read",
+      mcpServerName: "gortex",
+      mcpToolName: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          target: { type: "object", properties: { file: { type: "string" } } },
+        },
+      } as unknown as ToolInfo["parameters"],
+    };
+
+    const h = createHarness({
+      tools: [readToolWithSchema],
+      onHook(env) {
+        if (env.event === "session_start") return { orientation: "Gortex daemon ready (v0.65.0)" };
+        if (env.event === "tool_call") {
+          return { block: true, reason: 'Use `read(target:{file:"a.go"})`.' };
+        }
+        return {};
+      },
+    });
+
+    await h.handlers.get("session_start")![0]({}, h.ctx);
+    const turn1 = await h.handlers.get("before_agent_start")![0]({ prompt: "" }, h.ctx);
+    expect(turn1.message.content).toBe("Gortex daemon ready (v0.65.0)");
+
+    const blocked = await h.handlers.get("tool_call")![0](
+      { toolName: "read", toolCallId: "c1", input: { path: "a.go" } },
+      h.ctx,
+    );
+    expect(blocked).toEqual({ block: true, reason: 'Use `read(target:{file:"a.go"})`.' });
+  });
 });

@@ -11,6 +11,7 @@ Gortex speaks MCP and owns a shared hook protocol (`gortex hook --agent=oh-my-pi
    - Read-only graph subagents (`agents/gortex-search.md`, `agents/gortex-impact.md`), auto-discovered by OMP's `omp-plugins` provider and declared in `.omp-plugin/marketplace.json`.
    - Declarative settings (`omp.settings` in `package.json`) configurable via `omp plugin config` and `.omp/plugin-overrides.json`.
    - Session orientation briefings (re-injected after compaction and `/clear`, and reset on `session_switch` / `session_clear`) as a hidden session message so prompt prefix caching stays intact and non-Gortex repos stay untouched.
+   - Schema-derived OMP shell-CLI flag guidance (`src/tool-cli-hints.ts`): when `bash` is active alongside Gortex MCP tools declaring nested object properties, appends a concise dotted-flag vs `--json` note to the session briefing and matching hook messages, and attaches exact flag recovery on `bash` `unknown flag` failures in `tool_result` without changing OMP's `tool-cli` parser.
    - Pre-skill-expansion prompt symbol hints on `input` (with a `before_agent_start` fallback for non-interactive/revive turns).
    - Read-discipline enforcement on `tool_call` via OMP's native `ToolCallEventResult.additionalContext` and `block`.
    - Turn-end claim verification via OMP's native `session_stop` event with `AbortSignal` support.

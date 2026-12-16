@@ -39,6 +39,7 @@ import {
 } from "./hook.ts";
 import { nodeProcessDeps, resolveExecutable } from "./runtime.ts";
 import type { ProcessDeps } from "./runtime.ts";
+import { appendShellCliHint, formatShellCliBriefing, formatShellCliErrorHint } from "./tool-cli-hints.ts";
 
 export type { GortexConfig, HookMode, ResolveConfigOptions, SidecarConfig } from "./config.ts";
 export type { BridgeDecision, BridgeEnvelope } from "./hook.ts";
@@ -226,6 +227,19 @@ function listAllTools(pi: ExtensionAPI): ToolInfo[] {
 
 function isGortexToolInfo(tool: ToolInfo): boolean {
   return tool.mcpServerName === undefined ? isGortexToolName(tool.name) : tool.mcpServerName === MCP_SERVER_NAME;
+}
+
+/** Active Gortex MCP tools when OMP's `bash` command host is also active. */
+function activeShellCliGortexTools(pi: ExtensionAPI): ToolInfo[] {
+  const active = new Set(pi.getActiveTools());
+  if (!active.has("bash")) return [];
+  return listAllTools(pi).filter((tool) => active.has(tool.name) && isGortexToolInfo(tool));
+}
+
+function composeBriefing(rawBriefing: string, pi: ExtensionAPI): string {
+  if (!rawBriefing) return "";
+  const cliNote = formatShellCliBriefing(activeShellCliGortexTools(pi));
+  return cliNote ? `${rawBriefing}\n\n${cliNote}` : rawBriefing;
 }
 
 /** Count of Gortex MCP tools available to the current model turn. */
@@ -547,7 +561,7 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
           if (versionWarning) parts.push(versionWarning);
           briefing = decision.orientation;
           briefed = !briefingInContext(ctx);
-          if (briefed) parts.push(decision.orientation);
+          if (briefed) parts.push(composeBriefing(briefing, pi));
         }
       }
     } else if (!binaryFound) {
@@ -555,7 +569,7 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
     } else if (briefingCompacted) {
       briefingCompacted = false;
       briefed = briefing !== "" && !briefingInContext(ctx);
-      if (briefed) parts.push(briefing);
+      if (briefed) parts.push(composeBriefing(briefing, pi));
     }
 
     if (requested) {
@@ -614,8 +628,13 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
         session_id: sessionIdOf(ctx),
         is_gortex_tool: gortexTool.isGortex,
       });
-      if (decision.block) return { block: true, reason: decision.reason ?? "[Gortex] blocked: prefer graph tools." };
-      additionalContext = decision.additional_context;
+      if (decision.block) {
+        const rawReason = decision.reason ?? "[Gortex] blocked: prefer graph tools.";
+        return { block: true, reason: appendShellCliHint(rawReason, activeShellCliGortexTools(pi)) };
+      }
+      additionalContext = decision.additional_context
+        ? appendShellCliHint(decision.additional_context, activeShellCliGortexTools(pi))
+        : undefined;
     }
     const change = gortexTool.isGortex
       ? await attribution.request(event.toolCallId, gortexTool.tool, ompInput, ctx, config.bin)
@@ -623,7 +642,18 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
     return additionalContext ? { ...change, additionalContext } : change;
   });
 
-  pi.on("tool_result", (event, ctx) => attribution.result(event, ctx));
+  pi.on("tool_result", async (event, ctx) => {
+    const attributed = await attribution.result(event, ctx);
+    if (attributed || event.toolName !== "bash" || !event.isError || !binaryFound || !gortexToolsReady(pi)) {
+      return attributed;
+    }
+    const text = extractMessageText({ content: event.content });
+    const cliHint = formatShellCliErrorHint(text, (cmd) => {
+      const resolved = resolveGortexTool(pi, cmd);
+      return resolved.isGortex ? resolved.tool : undefined;
+    });
+    return cliHint ? { additionalContext: cliHint } : undefined;
+  });
 
   pi.on("session_stop", async (event: SessionStopEvent, ctx: ExtensionContext): Promise<SessionStopEventResult | void> => {
     if (isSubagent(ctx) || !binaryFound || !config.enforce || !gortexToolsReady(pi)) return;
