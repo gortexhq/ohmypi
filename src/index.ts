@@ -23,6 +23,7 @@ import type {
   ToolCallEventResult,
   ToolInfo,
 } from "@oh-my-pi/pi-coding-agent";
+import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 
 import { BatchAttribution } from "./commit-evidence.ts";
 import { resolveAgentDir, resolveConfig, resolveSidecarPaths } from "./config.ts";
@@ -229,23 +230,39 @@ function isGortexToolInfo(tool: ToolInfo): boolean {
   return tool.mcpServerName === undefined ? isGortexToolName(tool.name) : tool.mcpServerName === MCP_SERVER_NAME;
 }
 
-/** Active Gortex MCP tools when OMP's `bash` command host is also active. */
-function activeShellCliGortexTools(pi: ExtensionAPI): ToolInfo[] {
-  const active = new Set(pi.getActiveTools());
-  if (!active.has("bash")) return [];
+function activeGortexTools(pi: ExtensionAPI, active = new Set(pi.getActiveTools())): ToolInfo[] {
   return listAllTools(pi).filter((tool) => active.has(tool.name) && isGortexToolInfo(tool));
 }
 
-function composeBriefing(rawBriefing: string, pi: ExtensionAPI): string {
-  if (!rawBriefing) return "";
-  const cliNote = formatShellCliBriefing(activeShellCliGortexTools(pi));
-  return cliNote ? `${rawBriefing}\n\n${cliNote}` : rawBriefing;
+function daemonToolName(tool: ToolInfo): string {
+  return tool.mcpToolName || bareToolName(tool.name);
+}
+
+function shellCommandsEnabled(pi: ExtensionAPI): boolean {
+  return lookup("tools.commands")?.get(pi.pi.settings) !== false;
+}
+
+function formatGuidance(pi: ExtensionAPI, raw: string, kind: "briefing" | "hook"): string {
+  const active = new Set(pi.getActiveTools());
+  const tools = activeGortexTools(pi, active);
+  // Only rewrite qualified MCP names and Gortex call examples. Bare names in
+  // prose (notably "never a bare `explore`") can refer to the host instead.
+  const message = raw.replace(/`([\w.-]+)(`|\(\s*(?:operation|target)\s*:)/g, (match, name: string, suffix: string) => {
+    if (suffix === "`" && !isGortexToolName(name)) return match;
+    const bare = bareToolName(name);
+    const tool = tools.find((candidate) => daemonToolName(candidate) === bare);
+    return tool ? `\`${tool.name}${suffix}` : match;
+  });
+
+  if (!active.has("bash") || !shellCommandsEnabled(pi)) return message;
+  if (kind === "hook") return appendShellCliHint(message, tools);
+  const cliNote = formatShellCliBriefing(tools);
+  return cliNote ? `${message}\n\n${cliNote}` : message;
 }
 
 /** Count of Gortex MCP tools available to the current model turn. */
 export function gortexToolCount(pi: ExtensionAPI): number {
-  const active = new Set(pi.getActiveTools());
-  return listAllTools(pi).filter((tool) => active.has(tool.name) && isGortexToolInfo(tool)).length;
+  return activeGortexTools(pi).length;
 }
 
 /** True when OMP currently exposes at least one Gortex MCP tool. */
@@ -279,7 +296,7 @@ function resolveGortexTool(
   const match = listAllTools(pi).find((tool) => tool.name === toolName);
   if (match) {
     if (!isGortexToolInfo(match)) return { isGortex: false };
-    return { isGortex: true, bareName: match.mcpToolName || bareToolName(toolName), tool: match };
+    return { isGortex: true, bareName: daemonToolName(match), tool: match };
   }
   if (isGortexToolName(toolName)) {
     return { isGortex: true, bareName: bareToolName(toolName) };
@@ -561,7 +578,7 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
           if (versionWarning) parts.push(versionWarning);
           briefing = decision.orientation;
           briefed = !briefingInContext(ctx);
-          if (briefed) parts.push(composeBriefing(briefing, pi));
+          if (briefed) parts.push(formatGuidance(pi, briefing, "briefing"));
         }
       }
     } else if (!binaryFound) {
@@ -569,7 +586,7 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
     } else if (briefingCompacted) {
       briefingCompacted = false;
       briefed = briefing !== "" && !briefingInContext(ctx);
-      if (briefed) parts.push(composeBriefing(briefing, pi));
+      if (briefed) parts.push(formatGuidance(pi, briefing, "briefing"));
     }
 
     if (requested) {
@@ -630,11 +647,9 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
       });
       if (decision.block) {
         const rawReason = decision.reason ?? "[Gortex] blocked: prefer graph tools.";
-        return { block: true, reason: appendShellCliHint(rawReason, activeShellCliGortexTools(pi)) };
+        return { block: true, reason: formatGuidance(pi, rawReason, "hook") };
       }
-      additionalContext = decision.additional_context
-        ? appendShellCliHint(decision.additional_context, activeShellCliGortexTools(pi))
-        : undefined;
+      if (decision.additional_context) additionalContext = formatGuidance(pi, decision.additional_context, "hook");
     }
     const change = gortexTool.isGortex
       ? await attribution.request(event.toolCallId, gortexTool.tool, ompInput, ctx, config.bin)
@@ -644,14 +659,12 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
 
   pi.on("tool_result", async (event, ctx) => {
     const attributed = await attribution.result(event, ctx);
-    if (attributed || event.toolName !== "bash" || !event.isError || !binaryFound || !gortexToolsReady(pi)) {
+    if (attributed || event.toolName !== "bash" || !event.isError || !binaryFound || !shellCommandsEnabled(pi)) {
       return attributed;
     }
     const text = extractMessageText({ content: event.content });
-    const cliHint = formatShellCliErrorHint(text, (cmd) => {
-      const resolved = resolveGortexTool(pi, cmd);
-      return resolved.isGortex ? resolved.tool : undefined;
-    });
+    const tools = activeGortexTools(pi);
+    const cliHint = formatShellCliErrorHint(text, (cmd) => tools.find((tool) => tool.name === cmd));
     return cliHint ? { additionalContext: cliHint } : undefined;
   });
 
@@ -672,7 +685,7 @@ export default function gortexExtension(pi: ExtensionAPI, options: GortexExtensi
     );
 
     if (decision.block && decision.reason) {
-      return { decision: "block", reason: decision.reason };
+      return { decision: "block", reason: formatGuidance(pi, decision.reason, "hook") };
     }
   });
 
