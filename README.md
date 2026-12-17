@@ -10,7 +10,7 @@ An **OMP-native** plugin for [Oh My Pi (OMP)](https://github.com/can1357/oh-my-p
 - **Stop verification**: uses OMP's native `session_stop` event with `AbortSignal` support.
 - **Live TUI status bar** shows posture, active Gortex MCP tool count, and daemon readiness. The extension samples OMP's active tools and runs a lightweight readiness probe while Gortex tools are active.
 - **Read-only status command**: `/gortex` displays the resolved binary, posture, sidecar paths, and loaded Gortex MCP tool count.
-- **Selective commits**: on stock omp 19.5.0, a native local `gortex mcp` server advertising `commit_evidence: "v1"` lets drafts select the calling agent's verified batch edits, including in linked worktrees. The plugin uses byte offsets and hashes, not server-supplied source text. Normalized edits, whole-file operations, incomplete evidence and changed disk images stay out. Later formatter rewrites remain subject to omp's Review rules. No opt-in is sent to older servers.
+- **Selective commits**: on stock omp 19.5.0, a native local `gortex mcp` server can attribute verified batch edits to the calling agent, including in linked worktrees. The plugin prefers `commit_evidence: "v2"` for reversible LF/CRLF conversions, falls back to `v1` for exact edits, and sends no opt-in to servers advertising neither. Whole-file operations, incomplete evidence and changed disk images stay out. Later formatter rewrites remain subject to omp's Review rules.
 
 ## Install
 
@@ -74,6 +74,12 @@ tools:
 ```
 
 OMP sends **all enabled tools** as top-level tools, not just Gortex, so more schemas use prompt space. Neither option changes Gortex's MCP connection or hook enforcement. If an operation's exact fields are still unclear, request just that operation from `capabilities` with `domain`, `operation`, and `detail: "schema"`.
+
+### After a batch edit
+
+A committed disk write, graph publication and the selective draft are separate. A pending graph does not prevent verified edits from entering the draft. To check publication, use `change` with `operation: "receipt"` and `options.transaction_id` from the batch. `change.detect` reports Git changes, not publication status.
+
+If the plugin reports an exclusion, review the omitted edits manually. For example, a v1 server cannot provide reversible evidence when it normalizes line endings. Waiting for the graph or replaying the edit will not supply missing commit evidence.
 
 ## Development
 
