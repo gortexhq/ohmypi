@@ -88,6 +88,10 @@ bun install
 bun run check   # typecheck + unit tests
 ```
 
+## Support Gortex
+
+[Sponsor Gortex on GitHub](https://github.com/sponsors/zzet?metadata_campaign=gortex_ohmypi_readme) to help us test hooks and batch edits against new OMP releases.
+
 ## License
 
 Apache License 2.0, the same license as [gortex](https://github.com/zzet/gortex).
